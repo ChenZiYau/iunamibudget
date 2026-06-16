@@ -1,4 +1,5 @@
-import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
+import { DarkTheme, ThemeProvider } from '@react-navigation/native';
+import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
@@ -21,6 +22,7 @@ export default function RootLayout() {
             <Stack.Screen name="add" options={{ presentation: 'modal' }} />
             <Stack.Screen name="receipt" options={{ presentation: 'modal' }} />
             <Stack.Screen name="transaction/[id]" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="budget/[id]" options={{ presentation: 'modal' }} />
           </Stack>
         </DatabaseProvider>
       </ThemeProvider>

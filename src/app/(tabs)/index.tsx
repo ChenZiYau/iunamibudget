@@ -4,8 +4,11 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { BudgetBar } from '@/components/budget-bar';
+import { SpendRing } from '@/components/spend-ring';
 import { TransactionRow } from '@/components/transaction-row';
 import { Colors } from '@/constants/theme';
+import { useBudgetProgress, useMonthSpendByCategory } from '@/hooks/use-budgets';
 import { useFinances } from '@/hooks/use-finances';
 import { useProfile } from '@/hooks/use-profile';
 import { useTransactions } from '@/hooks/use-transactions';
@@ -16,6 +19,10 @@ export default function Home() {
   const currency = profile?.currency ?? 'USD';
   const finances = useFinances(profile?.startingBalance ?? 0);
   const { data: recent } = useTransactions(8);
+  const { data: spend, total: spendTotal } = useMonthSpendByCategory();
+  const budgetProgress = useBudgetProgress();
+  // Compact overview: only the categories that actually have a budget set.
+  const budgeted = budgetProgress.filter((b) => b.budget != null).slice(0, 3);
 
   const greeting = profile?.name ? `Hi, ${profile.name}` : 'Your money';
 
@@ -52,6 +59,48 @@ export default function Home() {
               </View>
             </View>
           </Animated.View>
+
+          {/* This month's spend ring */}
+          {spendTotal > 0 && (
+            <Animated.View entering={FadeInDown.delay(100)} style={styles.card}>
+              <Text style={styles.sectionTitle}>This month</Text>
+              <View style={styles.ringWrap}>
+                <SpendRing data={spend} total={spendTotal} currency={currency} />
+              </View>
+            </Animated.View>
+          )}
+
+          {/* Budget overview */}
+          {budgeted.length > 0 && (
+            <Animated.View entering={FadeInDown.delay(150)} style={styles.card}>
+              <View style={styles.cardHeader}>
+                <Text style={styles.sectionTitle}>Budgets</Text>
+                <Pressable onPress={() => router.push('/budgets')}>
+                  <Text style={styles.seeAll}>See all</Text>
+                </Pressable>
+              </View>
+              <View style={styles.budgetList}>
+                {budgeted.map(({ category, budget, spent, remaining, ratio, over }) => (
+                  <View key={category.id} style={styles.budgetItem}>
+                    <View style={styles.budgetTop}>
+                      <Text style={styles.budgetName}>
+                        {category.icon} {category.name}
+                      </Text>
+                      <Text style={[styles.budgetMeta, over > 0 && styles.budgetOver]}>
+                        {over > 0
+                          ? `${formatMoney(over, currency)} over`
+                          : `${formatMoney(remaining, currency)} left`}
+                      </Text>
+                    </View>
+                    <BudgetBar ratio={ratio} />
+                    <Text style={styles.budgetSub}>
+                      {formatMoney(spent, currency)} of {formatMoney(budget ?? 0, currency)}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </Animated.View>
+          )}
 
           {/* Recent */}
           <View style={styles.sectionHeader}>
@@ -124,6 +173,24 @@ const styles = StyleSheet.create({
   monthLabel: { fontSize: 12, color: Colors.dark.textSecondary, textTransform: 'uppercase' },
   monthValue: { fontSize: 16, fontWeight: '700', color: Colors.dark.text },
   monthDivider: { width: 1, height: 32, backgroundColor: Colors.dark.border, marginHorizontal: 12 },
+  card: {
+    backgroundColor: Colors.dark.backgroundElement,
+    borderRadius: 24,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: Colors.dark.border,
+    marginTop: 16,
+    gap: 12,
+  },
+  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  ringWrap: { alignItems: 'center', paddingTop: 4 },
+  budgetList: { gap: 16 },
+  budgetItem: { gap: 6 },
+  budgetTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  budgetName: { fontSize: 15, fontWeight: '700', color: Colors.dark.text },
+  budgetMeta: { fontSize: 13, fontWeight: '700', color: Colors.dark.textSecondary },
+  budgetOver: { color: Colors.dark.expense },
+  budgetSub: { fontSize: 12, color: Colors.dark.textSecondary },
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',

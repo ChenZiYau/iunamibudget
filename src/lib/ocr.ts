@@ -1,31 +1,15 @@
-import TextRecognition from '@react-native-ml-kit/text-recognition';
-
 /**
- * On-device OCR via Google ML Kit (free, offline — no network, no API key).
- * Native module: only runs in a dev build, NOT Expo Go. The call is wrapped so
- * a missing/unlinked module surfaces as an empty result the UI can fall back
- * from (manual receipt entry) rather than crashing.
+ * On-device OCR.
  *
- * Returns the recognised text as an array of lines, preserving ML Kit's line
- * structure (better for the row parser than splitting the flat `text` blob).
+ * NOTE: This build targets Expo Go (SDK 54), which cannot load custom native
+ * modules — so the ML Kit text-recognition module is not bundled here. The
+ * receipt flow catches the error below and falls back to fully manual entry
+ * (the visual receipt with editable rows still works; you just type the items).
+ *
+ * To re-enable real on-device OCR, use the development-build setup on the
+ * `checkpoint-sdk56-slice2` branch: re-add
+ * `@react-native-ml-kit/text-recognition` and call `TextRecognition.recognize`.
  */
-export async function runOcr(imageUri: string): Promise<string[]> {
-  const result = await TextRecognition.recognize(imageUri);
-
-  const lines: string[] = [];
-  for (const block of result.blocks) {
-    for (const line of block.lines) {
-      const text = line.text.trim();
-      if (text) lines.push(text);
-    }
-  }
-
-  // Fallback if the block/line structure came back empty but flat text exists.
-  if (lines.length === 0 && result.text) {
-    return result.text
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean);
-  }
-  return lines;
+export async function runOcr(_imageUri: string): Promise<string[]> {
+  throw new Error('OCR is unavailable in Expo Go — using manual entry.');
 }
