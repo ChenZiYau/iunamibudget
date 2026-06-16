@@ -7,6 +7,8 @@ import '@/global.css';
 
 import { Platform } from 'react-native';
 
+export const Accent = '#6C63FF';
+
 export const Colors = {
   light: {
     text: '#000000',
@@ -14,13 +16,23 @@ export const Colors = {
     backgroundElement: '#F0F0F3',
     backgroundSelected: '#E0E1E6',
     textSecondary: '#60646C',
+    accent: Accent,
+    accentSoft: 'rgba(108, 99, 255, 0.12)',
+    border: '#E3E4E8',
+    income: '#1FA85A',
+    expense: '#E03E52',
   },
   dark: {
     text: '#ffffff',
-    background: '#000000',
-    backgroundElement: '#212225',
-    backgroundSelected: '#2E3135',
-    textSecondary: '#B0B4BA',
+    background: '#0B0B0F',
+    backgroundElement: '#17181D',
+    backgroundSelected: '#23242B',
+    textSecondary: '#9CA1AD',
+    accent: Accent,
+    accentSoft: 'rgba(108, 99, 255, 0.18)',
+    border: '#26272E',
+    income: '#4ECB71',
+    expense: '#FF6B81',
   },
 } as const;
 
