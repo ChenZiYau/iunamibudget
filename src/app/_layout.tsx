@@ -23,6 +23,9 @@ export default function RootLayout() {
             <Stack.Screen name="receipt" options={{ presentation: 'modal' }} />
             <Stack.Screen name="transaction/[id]" options={{ presentation: 'modal' }} />
             <Stack.Screen name="budget/[id]" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="day/[date]" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="customize-home" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="settings" options={{ presentation: 'modal' }} />
           </Stack>
         </DatabaseProvider>
       </ThemeProvider>

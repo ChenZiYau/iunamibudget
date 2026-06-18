@@ -8,6 +8,9 @@ export type EditableItem = {
   id: string;
   name: string;
   priceText: string;
+  /** AI-suggested category (display only for now; split-by-category save is later). */
+  categoryId?: number | null;
+  categoryLabel?: string; // e.g. "☕ Dining"
 };
 
 type Props = {
@@ -28,13 +31,20 @@ export function ReceiptItemRow({
 }: Props) {
   return (
     <View style={styles.row}>
-      <TextInput
-        value={item.name}
-        onChangeText={onChangeName}
-        placeholder="Item"
-        placeholderTextColor={Colors.dark.textSecondary}
-        style={styles.name}
-      />
+      <View style={styles.nameCol}>
+        <TextInput
+          value={item.name}
+          onChangeText={onChangeName}
+          placeholder="Item"
+          placeholderTextColor={Colors.dark.textSecondary}
+          style={styles.name}
+        />
+        {item.categoryLabel ? (
+          <Text style={styles.categoryTag} numberOfLines={1}>
+            {item.categoryLabel}
+          </Text>
+        ) : null}
+      </View>
       <View style={styles.priceWrap}>
         <Text style={styles.symbol}>{currencySymbol(currency)}</Text>
         <TextInput
@@ -62,11 +72,17 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: Colors.dark.border,
   },
+  nameCol: { flex: 1 },
   name: {
-    flex: 1,
     color: Colors.dark.text,
     fontSize: 15,
     paddingVertical: 6,
+  },
+  categoryTag: {
+    fontSize: 11,
+    color: Colors.dark.textSecondary,
+    marginTop: -2,
+    marginBottom: 4,
   },
   priceWrap: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   symbol: { color: Colors.dark.textSecondary, fontSize: 15 },

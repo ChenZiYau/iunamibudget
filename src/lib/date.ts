@@ -13,6 +13,25 @@ export function monthRange(ref: Date = new Date()): { start: Date; end: Date } {
   return { start, end };
 }
 
+/** Local midnight of the first day (Monday) of `ref`'s week. */
+export function startOfWeek(ref: Date): Date {
+  const x = startOfDay(ref);
+  const mondayOffset = (x.getDay() + 6) % 7; // Sun=0 -> 6, Mon=1 -> 0, ...
+  x.setDate(x.getDate() - mondayOffset);
+  return x;
+}
+
+/** Local midnight of the first day of `ref`'s month. */
+export function startOfMonth(ref: Date): Date {
+  return new Date(ref.getFullYear(), ref.getMonth(), 1, 0, 0, 0, 0);
+}
+
+export function addDays(ref: Date, days: number): Date {
+  const x = new Date(ref);
+  x.setDate(x.getDate() + days);
+  return x;
+}
+
 export function isSameDay(a: Date, b: Date): boolean {
   return (
     a.getFullYear() === b.getFullYear() &&

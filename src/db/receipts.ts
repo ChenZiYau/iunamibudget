@@ -5,6 +5,8 @@ import { receiptItems, receipts, transactions } from '@/db/schema';
 export type SaveReceiptItem = {
   name: string;
   priceCents: number;
+  /** Optional per-item category (AI tier). Falls back to the receipt category. */
+  categoryId?: number | null;
 };
 
 export type SaveReceiptInput = {
@@ -46,9 +48,9 @@ export async function saveReceipt(input: SaveReceiptInput): Promise<number> {
           receiptId: receipt.id,
           name: item.name.trim() || 'Item',
           price: item.priceCents,
-          // Free tier: items inherit the receipt's single category (no per-item
-          // categorization — that's the AI tier, a later slice).
-          categoryId: input.categoryId,
+          // AI tier may supply a per-item category; otherwise items inherit the
+          // receipt's single merchant-level category (free-tier behaviour).
+          categoryId: item.categoryId ?? input.categoryId,
         })),
       );
     }

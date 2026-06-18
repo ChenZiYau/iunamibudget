@@ -85,6 +85,15 @@ export const receiptItems = sqliteTable('receipt_items', {
   categoryId: integer('category_id').references(() => categories.id),
 });
 
+/**
+ * Local key/value preferences (e.g. Home widget layout). Kept in SQLite so the
+ * single source of truth stays one place and reads can be reactive.
+ */
+export const settings = sqliteTable('settings', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(), // JSON-encoded
+});
+
 /** Learned categorization: token -> category, reinforced by user corrections. */
 export const categoryHints = sqliteTable(
   'category_hints',
@@ -111,3 +120,4 @@ export type Transaction = typeof transactions.$inferSelect;
 export type NewTransaction = typeof transactions.$inferInsert;
 export type Budget = typeof budgets.$inferSelect;
 export type CategoryHint = typeof categoryHints.$inferSelect;
+export type Setting = typeof settings.$inferSelect;

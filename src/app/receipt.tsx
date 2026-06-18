@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { File } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
@@ -21,11 +22,16 @@ import { CategoryPicker } from '@/components/category-picker';
 import { ReceiptItemRow, type EditableItem } from '@/components/receipt-item-row';
 import { Button } from '@/components/ui/button';
 import { Colors } from '@/constants/theme';
+import type { Category } from '@/db/schema';
 import { saveReceipt } from '@/db/receipts';
+import { useAiReceiptEnabled } from '@/hooks/use-settings';
 import { useCategories } from '@/hooks/use-categories';
 import { useHints } from '@/hooks/use-hints';
 import { useProfile } from '@/hooks/use-profile';
 import { isSameDay } from '@/lib/date';
+import { GroqError, readReceipt, type ReceiptReadResult } from '@/lib/groq';
+import { hasGroqApiKey } from '@/lib/groq-config';
+import { checkUsage, noteRateLimited, recordUsage } from '@/lib/groq-usage';
 import { persistReceiptImage } from '@/lib/image-store';
 import { centsToInput, currencySymbol, formatMoney, toCents } from '@/lib/money';
 import { runOcr } from '@/lib/ocr';
@@ -38,14 +44,22 @@ import {
 
 type Phase = 'capture' | 'processing' | 'review';
 
+/** Which path produced the current draft — drives the review banner. */
+type Source = 'ai' | 'manual' | null;
+
 function toEditable(name: string, priceCents: number): EditableItem {
   return { id: newItemId(), name, priceText: centsToInput(priceCents) };
+}
+
+function mimeForUri(uri: string): string {
+  return /\.png$/i.test(uri) ? 'image/png' : 'image/jpeg';
 }
 
 export default function ReceiptScreen() {
   const { data: categories } = useCategories();
   const { data: hints } = useHints();
   const { profile } = useProfile();
+  const { enabled: aiEnabled } = useAiReceiptEnabled();
   const currency = profile?.currency ?? 'USD';
 
   const [phase, setPhase] = useState<Phase>('capture');
@@ -56,6 +70,8 @@ export default function ReceiptScreen() {
   const [items, setItems] = useState<EditableItem[]>([]);
   const [printedTotalText, setPrintedTotalText] = useState('');
   const [saving, setSaving] = useState(false);
+  const [source, setSource] = useState<Source>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   // --- Capture -------------------------------------------------------------
 
@@ -83,15 +99,47 @@ export default function ReceiptScreen() {
     await process(result.assets[0].uri);
   };
 
-  const process = async (sourceUri: string) => {
-    setPhase('processing');
+  /** Apply a Groq AI result to the editable receipt (per-item categories). */
+  const applyAiResult = (result: ReceiptReadResult) => {
+    const expense = categories.filter((c) => c.type === 'expense');
+    const byName = new Map<string, Category>();
+    for (const c of expense) byName.set(c.name.toLowerCase(), c);
 
-    // Persist the image first so we always keep something even if OCR fails.
-    const stored = await persistReceiptImage(sourceUri);
-    setImageUri(stored);
+    const resolved = result.items.map((it) => {
+      const cat = byName.get(it.category.toLowerCase()) ?? null;
+      const editable: EditableItem = {
+        ...toEditable(it.name, it.priceCents),
+        categoryId: cat?.id ?? null,
+        categoryLabel: cat ? `${cat.icon} ${cat.name}` : '❓ Uncategorized',
+      };
+      return { editable, catId: cat?.id ?? null };
+    });
 
-    // On-device OCR — defensively wrapped. If the native module is missing
-    // (e.g. Expo Go) or recognition fails, fall back to a blank manual receipt.
+    // Receipt-level category = the most common item category, else a merchant guess.
+    const counts = new Map<number, number>();
+    for (const r of resolved) {
+      if (r.catId != null) counts.set(r.catId, (counts.get(r.catId) ?? 0) + 1);
+    }
+    let receiptCat: number | null = null;
+    let best = 0;
+    for (const [id, n] of counts) {
+      if (n > best) {
+        best = n;
+        receiptCat = id;
+      }
+    }
+
+    setMerchant(result.merchant ?? '');
+    setDate(result.dateMs != null ? new Date(result.dateMs) : new Date());
+    setItems(resolved.length > 0 ? resolved.map((r) => r.editable) : [toEditable('', 0)]);
+    setPrintedTotalText(
+      result.printedTotalCents != null ? centsToInput(result.printedTotalCents) : '',
+    );
+    setCategoryId(receiptCat ?? guessReceiptCategoryId(result.merchant ?? '', categories, hints));
+  };
+
+  /** Free/manual fallback: on-device OCR is stubbed, so this yields a blank receipt. */
+  const applyManualFallback = async (stored: string) => {
     let draftMerchant = '';
     let draftDate = new Date();
     let draftItems: EditableItem[] = [];
@@ -104,14 +152,54 @@ export default function ReceiptScreen() {
       draftItems = parsed.items.map((it) => toEditable(it.name, it.priceCents));
       draftPrinted = parsed.printedTotalCents;
     } catch (e) {
-      console.warn('OCR failed — falling back to manual entry', e);
+      console.warn('OCR unavailable — manual entry', e);
     }
-
     setMerchant(draftMerchant);
     setDate(draftDate);
     setItems(draftItems.length > 0 ? draftItems : [toEditable('', 0)]);
     setPrintedTotalText(draftPrinted != null ? centsToInput(draftPrinted) : '');
     setCategoryId(guessReceiptCategoryId(draftMerchant, categories, hints));
+  };
+
+  const process = async (sourceUri: string) => {
+    setPhase('processing');
+    setNotice(null);
+
+    // Persist the image first so we always keep something even if reading fails.
+    const stored = await persistReceiptImage(sourceUri);
+    setImageUri(stored);
+
+    // AI tier: only when enabled, a key exists, and we're under the usage cap.
+    if (aiEnabled && hasGroqApiKey()) {
+      const gate = await checkUsage();
+      if (gate.ok) {
+        try {
+          const base64 = await new File(stored).base64();
+          const { result, usageTokens, rate } = await readReceipt(
+            { kind: 'image', base64, mimeType: mimeForUri(stored) },
+            { categoryNames: categories.filter((c) => c.type === 'expense').map((c) => c.name) },
+          );
+          await recordUsage(usageTokens, rate);
+          applyAiResult(result);
+          setSource('ai');
+          setPhase('review');
+          return;
+        } catch (e) {
+          if (e instanceof GroqError && e.kind === 'rate-limited') {
+            await noteRateLimited(e.retryAfterSec ?? 30);
+            setNotice('AI limit reached — entered manually.');
+          } else {
+            setNotice("Couldn't read it with AI — entered manually.");
+          }
+          // fall through to manual
+        }
+      } else {
+        setNotice('AI limit reached — entered manually.');
+      }
+    }
+
+    await applyManualFallback(stored);
+    setSource('manual');
     setPhase('review');
   };
 
@@ -153,7 +241,11 @@ export default function ReceiptScreen() {
         // Drop fully-empty rows; keep anything with a name or a price.
         items: items
           .filter((it) => it.name.trim() || toCents(it.priceText) > 0)
-          .map((it) => ({ name: it.name, priceCents: toCents(it.priceText) })),
+          .map((it) => ({
+            name: it.name,
+            priceCents: toCents(it.priceText),
+            categoryId: it.categoryId ?? null,
+          })),
       });
       router.back();
     } catch (e) {
@@ -206,6 +298,8 @@ export default function ReceiptScreen() {
                 setItems([toEditable('', 0)]);
                 setPrintedTotalText('');
                 setCategoryId(guessReceiptCategoryId('', categories, hints));
+                setSource('manual');
+                setNotice(null);
                 setPhase('review');
               }}
             />
@@ -227,6 +321,17 @@ export default function ReceiptScreen() {
           <ScrollView
             contentContainerStyle={styles.content}
             keyboardShouldPersistTaps="handled">
+            <View style={[styles.pathBanner, source === 'ai' ? styles.pathAi : styles.pathManual]}>
+              <Ionicons
+                name={source === 'ai' ? 'sparkles' : 'create-outline'}
+                size={16}
+                color={source === 'ai' ? Colors.dark.accent : Colors.dark.textSecondary}
+              />
+              <Text style={styles.pathText}>
+                {notice ?? (source === 'ai' ? 'Read with AI — check the details' : 'Manual entry')}
+              </Text>
+            </View>
+
             {imageUri && (
               <Image source={{ uri: imageUri }} style={styles.thumb} contentFit="cover" />
             )}
@@ -390,6 +495,18 @@ const styles = StyleSheet.create({
   processingText: { color: Colors.dark.textSecondary, fontSize: 16 },
 
   content: { paddingHorizontal: 20, paddingBottom: 24, gap: 8 },
+  pathBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginBottom: 4,
+  },
+  pathAi: { backgroundColor: Colors.dark.accentSoft },
+  pathManual: { backgroundColor: Colors.dark.backgroundElement },
+  pathText: { flex: 1, color: Colors.dark.text, fontSize: 13, fontWeight: '600' },
   thumb: {
     width: '100%',
     height: 160,
