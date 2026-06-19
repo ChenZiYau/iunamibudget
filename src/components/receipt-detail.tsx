@@ -5,14 +5,16 @@ import { Image } from 'expo-image';
 import { useMemo, useState } from 'react';
 import {
   Modal,
+  Platform,
   Pressable,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Colors } from '@/constants/theme';
 import { db } from '@/db/client';
@@ -81,15 +83,8 @@ export function ReceiptDetail({ receiptId, currency }: Props) {
             animationType="fade"
             onRequestClose={() => setZoom(false)}>
             <View style={styles.modalBackdrop}>
-              <SafeAreaView style={styles.modalSafe} edges={['top']}>
-                <Pressable
-                  onPress={() => setZoom(false)}
-                  hitSlop={12}
-                  style={styles.modalClose}>
-                  <Ionicons name="close" size={28} color="#fff" />
-                </Pressable>
-              </SafeAreaView>
               <ZoomableImage uri={receipt.imageUri} />
+              <CloseButton onPress={() => setZoom(false)} />
             </View>
           </Modal>
         </>
@@ -134,6 +129,24 @@ export function ReceiptDetail({ receiptId, currency }: Props) {
         </Text>
       </View>
     </View>
+  );
+}
+
+/**
+ * Floating close button, kept clear of the status bar / notch. Inside a
+ * transparent Modal the safe-area context can report a 0 top inset, so fall
+ * back to the Android status-bar height and a sane minimum.
+ */
+function CloseButton({ onPress }: { onPress: () => void }) {
+  const insets = useSafeAreaInsets();
+  const top = Math.max(insets.top, StatusBar.currentHeight ?? 0, Platform.OS === 'ios' ? 44 : 24);
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={12}
+      style={[styles.modalClose, { top: top + 8 }]}>
+      <Ionicons name="close" size={26} color="#fff" />
+    </Pressable>
   );
 }
 
@@ -220,8 +233,17 @@ const styles = StyleSheet.create({
   badgeWarn: { backgroundColor: 'rgba(244, 193, 82, 0.14)' },
   badgeText: { flex: 1, color: Colors.dark.text, fontSize: 13, fontWeight: '600' },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.95)' },
-  modalSafe: { zIndex: 2 },
-  modalClose: { alignSelf: 'flex-end', padding: 16 },
-  zoomScroll: { flex: 1, marginTop: -44 },
+  modalClose: {
+    position: 'absolute',
+    right: 12,
+    zIndex: 2,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  zoomScroll: { flex: 1 },
   zoomContent: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
 });
