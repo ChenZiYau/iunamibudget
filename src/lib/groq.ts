@@ -50,11 +50,20 @@ export type GroqErrorKind = 'no-key' | 'rate-limited' | 'http' | 'parse' | 'netw
 export class GroqError extends Error {
   kind: GroqErrorKind;
   retryAfterSec?: number;
-  constructor(kind: GroqErrorKind, message: string, retryAfterSec?: number) {
+  status?: number;
+  /** Raw HTTP body or raw model content — the un-swallowed truth, for debugging. */
+  detail?: string;
+  constructor(
+    kind: GroqErrorKind,
+    message: string,
+    opts: { retryAfterSec?: number; status?: number; detail?: string } = {},
+  ) {
     super(message);
     this.name = 'GroqError';
     this.kind = kind;
-    this.retryAfterSec = retryAfterSec;
+    this.retryAfterSec = opts.retryAfterSec;
+    this.status = opts.status;
+    this.detail = opts.detail;
   }
 }
 
@@ -180,21 +189,33 @@ export async function readReceipt(
   }
 
   const mime = input.mimeType ?? 'image/jpeg';
+  const dataUri = `data:${mime};base64,${input.base64}`;
+  const userContent = [
+    { type: 'text', text: 'Read this receipt and return the JSON described.' },
+    { type: 'image_url', image_url: { url: dataUri } },
+  ];
   const body = {
     model: GROQ_VISION_MODEL,
     temperature: 0,
     response_format: { type: 'json_object' as const },
     messages: [
       { role: 'system', content: systemPrompt(ctx.categoryNames) },
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: 'Read this receipt and return the JSON described.' },
-          { type: 'image_url', image_url: { url: `data:${mime};base64,${input.base64}` } },
-        ],
-      },
+      { role: 'user', content: userContent },
     ],
   };
+
+  // Opt-in payload trace (never logs the key). Set GROQ_DEBUG=1 to inspect the
+  // exact vision-message shape that goes out.
+  if (process.env.GROQ_DEBUG === '1') {
+    console.log('[groq] POST /chat/completions', {
+      model: GROQ_VISION_MODEL,
+      mime,
+      base64Chars: input.base64.length,
+      approxImageKb: Math.round((input.base64.length * 3) / 4 / 1024),
+      dataUriPrefix: dataUri.slice(0, 32),
+      contentTypes: userContent.map((c) => c.type),
+    });
+  }
 
   let res: Response;
   try {
@@ -206,30 +227,56 @@ export async function readReceipt(
       },
       body: JSON.stringify(body),
     });
-  } catch {
-    throw new GroqError('network', 'Network error contacting Groq');
+  } catch (e) {
+    throw new GroqError('network', 'Network error contacting Groq', {
+      detail: (e as Error)?.message,
+    });
   }
 
   const rate = parseRate(res.headers);
+  // Read the body ONCE as text so we can surface it verbatim on any failure.
+  const bodyText = await res.text();
 
   if (res.status === 429) {
     const retryAfter = Number.parseInt(res.headers.get('retry-after') ?? '', 10);
-    throw new GroqError('rate-limited', 'Groq rate limit reached', Number.isFinite(retryAfter) ? retryAfter : 30);
+    throw new GroqError('rate-limited', 'Groq rate limit reached', {
+      retryAfterSec: Number.isFinite(retryAfter) ? retryAfter : 30,
+      status: 429,
+      detail: bodyText.slice(0, 4000),
+    });
   }
   if (!res.ok) {
-    throw new GroqError('http', `Groq request failed (HTTP ${res.status})`);
+    throw new GroqError('http', `Groq request failed (HTTP ${res.status})`, {
+      status: res.status,
+      detail: bodyText.slice(0, 4000),
+    });
   }
 
   let data: unknown;
   try {
-    data = await res.json();
+    data = JSON.parse(bodyText);
   } catch {
-    throw new GroqError('parse', 'Groq response was not JSON');
+    throw new GroqError('parse', 'Groq response was not JSON', {
+      status: res.status,
+      detail: bodyText.slice(0, 4000),
+    });
   }
 
   const content = (data as { choices?: { message?: { content?: unknown } }[] })?.choices?.[0]?.message
     ?.content;
-  const result = parseReceiptJson(content);
+  let result: ReceiptReadResult;
+  try {
+    result = parseReceiptJson(content);
+  } catch (e) {
+    // Surface the raw model content the strict parser rejected.
+    throw new GroqError('parse', (e as Error).message, {
+      status: res.status,
+      detail:
+        typeof content === 'string'
+          ? content.slice(0, 4000)
+          : JSON.stringify(content)?.slice(0, 4000),
+    });
+  }
   const usageTokens =
     Number((data as { usage?: { total_tokens?: unknown } })?.usage?.total_tokens) || 0;
 

@@ -14,7 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Colors } from '@/constants/theme';
 import { db } from '@/db/client';
-import { transactions } from '@/db/schema';
+import { receiptItems, receipts, transactions } from '@/db/schema';
 import { createTransaction, deleteTransaction } from '@/db/transactions';
 import {
   useBudgetStatus,
@@ -51,6 +51,48 @@ export default function InsightsDebug() {
     db.select().from(transactions).orderBy(desc(transactions.id)).limit(1),
   );
   const latestId = latest.data?.[0]?.id;
+
+  // --- Raw row dump (Receipt-balance debug; Step 1 of the debug prompt) ------
+  const rawTx = useLiveQuery(
+    db
+      .select({
+        id: transactions.id,
+        amount: transactions.amount,
+        type: transactions.type,
+        categoryId: transactions.categoryId,
+        date: transactions.date,
+        receiptId: transactions.receiptId,
+      })
+      .from(transactions)
+      .orderBy(desc(transactions.createdAt))
+      .limit(10),
+  );
+  const rawReceipts = useLiveQuery(
+    db
+      .select({
+        id: receipts.id,
+        merchant: receipts.merchant,
+        printedTotal: receipts.printedTotal,
+        computedTotal: receipts.computedTotal,
+        imageUri: receipts.imageUri,
+      })
+      .from(receipts)
+      .orderBy(desc(receipts.createdAt))
+      .limit(5),
+  );
+  const rawItems = useLiveQuery(
+    db
+      .select({
+        id: receiptItems.id,
+        receiptId: receiptItems.receiptId,
+        name: receiptItems.name,
+        price: receiptItems.price,
+        categoryId: receiptItems.categoryId,
+      })
+      .from(receiptItems)
+      .orderBy(desc(receiptItems.receiptId))
+      .limit(20),
+  );
 
   const daysWithSpend = daily.filter((d) => d.spentCents > 0);
 
@@ -94,6 +136,36 @@ export default function InsightsDebug() {
               <Text style={styles.btnText}>Delete latest (#{latestId ?? '—'})</Text>
             </Pressable>
           </View>
+
+          <Section title={`RAW transactions (${rawTx.data?.length ?? 0}) — id·amount·TYPE·cat·date·receiptId`}>
+            {(rawTx.data ?? []).map((t) => (
+              <Text key={t.id} style={styles.line}>
+                #{t.id} {formatMoney(t.amount)} type={String(t.type)} cat=
+                {String(t.categoryId)} {new Date(t.date).toISOString().slice(0, 10)} rcpt=
+                {String(t.receiptId)}
+              </Text>
+            ))}
+          </Section>
+
+          <Section title={`RAW receipts (${rawReceipts.data?.length ?? 0})`}>
+            {(rawReceipts.data ?? []).map((r) => (
+              <Text key={r.id} style={styles.line}>
+                #{r.id} {r.merchant ?? '(none)'} printed=
+                {r.printedTotal != null ? formatMoney(r.printedTotal) : '—'} computed=
+                {r.computedTotal != null ? formatMoney(r.computedTotal) : '—'} img=
+                {r.imageUri ? 'yes' : 'no'}
+              </Text>
+            ))}
+          </Section>
+
+          <Section title={`RAW receipt_items (${rawItems.data?.length ?? 0})`}>
+            {(rawItems.data ?? []).map((it) => (
+              <Text key={it.id} style={styles.line}>
+                #{it.id} rcpt={it.receiptId} {it.name} {formatMoney(it.price)} cat=
+                {String(it.categoryId)}
+              </Text>
+            ))}
+          </Section>
 
           <Section title="useMonthTotals">
             <Text style={styles.line}>income: {formatMoney(totals.incomeCents)}</Text>

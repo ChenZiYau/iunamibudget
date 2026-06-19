@@ -122,9 +122,18 @@ async function readOne(imagePath: string): Promise<void> {
     }
   } catch (e) {
     if (e instanceof GroqError) {
-      console.log(`   ❌ GroqError[${e.kind}]: ${e.message}` + (e.retryAfterSec ? ` (retry ${e.retryAfterSec}s)` : ''));
+      console.log(
+        `   ❌ GroqError[${e.kind}]${e.status ? ` HTTP ${e.status}` : ''}: ${e.message}` +
+          (e.retryAfterSec ? ` (retry-after ${e.retryAfterSec}s)` : ''),
+      );
+      if (e.detail) {
+        console.log('   ── raw Groq body / model content (verbatim) ──');
+        console.log(e.detail);
+        console.log('   ──────────────────────────────────────────────');
+      }
     } else {
-      console.log(`   ❌ ${(e as Error).message}`);
+      console.log(`   ❌ ${(e as Error).name}: ${(e as Error).message}`);
+      if ((e as Error).stack) console.log((e as Error).stack);
     }
     process.exitCode = 1;
   }
