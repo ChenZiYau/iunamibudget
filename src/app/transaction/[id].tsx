@@ -15,6 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { EntryForm, type EntryDraft } from '@/components/entry-form';
+import { ReceiptDetail } from '@/components/receipt-detail';
 import { Button } from '@/components/ui/button';
 import { Colors } from '@/constants/theme';
 import { fallbackCategory } from '@/data/default-categories';
@@ -95,7 +96,7 @@ export default function EditTransaction() {
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <View style={styles.header}>
           <Text style={styles.title}>Edit</Text>
           <Pressable onPress={() => router.back()} hitSlop={12}>
@@ -114,6 +115,9 @@ export default function EditTransaction() {
                 currency={currency}
                 onChange={patch}
               />
+              {tx?.receiptId != null && (
+                <ReceiptDetail receiptId={tx.receiptId} currency={currency} />
+              )}
               <Pressable onPress={onDelete} style={styles.deleteBtn}>
                 <Text style={styles.deleteText}>Delete transaction</Text>
               </Pressable>
